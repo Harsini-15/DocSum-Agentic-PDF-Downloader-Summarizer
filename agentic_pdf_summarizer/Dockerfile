@@ -9,13 +9,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# Install CPU-only PyTorch first to avoid downloading multi-GB CUDA wheels on Render
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
+    && pip install --no-cache-dir -r requirements.txt
 
 COPY frontend/package*.json ./frontend/
 RUN cd frontend && npm ci
 
 COPY . .
-RUN cd frontend && npm run build
+RUN cd frontend && npm run build \
+    && mkdir -p /app/data /app/downloads
 
 ENV PORT=8000
 ENV ALLOW_PRIVATE_URLS=true
