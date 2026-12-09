@@ -11,7 +11,6 @@ const formatSeconds = (value: number | null | undefined) =>
 export function EvaluationPage() {
   const [snapshot, setSnapshot] = useState<EvaluationSnapshot | null>(null);
   const [availableDocs, setAvailableDocs] = useState<EvaluationAvailableDocument[]>([]);
-  const [selectedNames, setSelectedNames] = useState<string[]>([]);
   const [referenceDrafts, setReferenceDrafts] = useState<Record<string, string>>({});
   const [expandedDoc, setExpandedDoc] = useState<string | null>(null);
 
@@ -28,7 +27,6 @@ export function EvaluationPage() {
       setSnapshot(report);
       const docs = report.available_documents || [];
       setAvailableDocs(docs);
-      setSelectedNames(docs.map((d) => d.document_name));
       const drafts: Record<string, string> = {};
       for (const d of docs) {
         drafts[d.document_name] = d.reference_summary;
@@ -45,27 +43,17 @@ export function EvaluationPage() {
     void loadEvaluation();
   }, []);
 
-  const toggleDoc = (docName: string) => {
-    setSelectedNames((prev) =>
-      prev.includes(docName) ? prev.filter((name) => name !== docName) : [...prev, docName],
-    );
-  };
-
-  const handleRunEvaluation = async () => {
-    if (availableDocs.length > 0 && selectedNames.length === 0) {
-      setError("Select at least one PDF to evaluate.");
-      return;
-    }
+  const handleSaveEvaluation = async () => {
     setEvaluating(true);
     setError(null);
     setNotice(null);
     try {
       const res = await api.runAutoEvaluation({
-        selected_document_names: selectedNames,
         reference_overrides: referenceDrafts,
       });
       setSnapshot(res.metrics);
-      setNotice(`Evaluated ${selectedNames.length} selected PDF(s) and saved report to SQLite.`);
+      downloadEvaluationText(res.metrics);
+      setNotice(`Evaluated ${availableDocs.length} PDF(s), saved to SQLite, and downloaded docsum_evaluation_report.txt.`);
     } catch (evalError) {
       setError(evalError instanceof Error ? evalError.message : "Failed to compute evaluation metrics.");
     } finally {
@@ -73,10 +61,54 @@ export function EvaluationPage() {
     }
   };
 
+  const downloadEvaluationText = (reportSnapshot: EvaluationSnapshot) => {
+    const gA = reportSnapshot.group_a;
+    const gB = reportSnapshot.group_b;
+    const lines: string[] = [
+      "DocSum — Evaluation Report",
+      `Generated At: ${reportSnapshot.generated_at}`,
+      `Target URL: ${reportSnapshot.target_url || "N/A"}`,
+      "",
+      "=== Summary Metrics ===",
+      `1. PDF Detection Rate: ${gA.pdf_detection_rate.detection_rate_pct != null ? `${gA.pdf_detection_rate.detection_rate_pct.toFixed(2)}%` : "N/A"} (${gA.pdf_detection_rate.correctly_detected_pdf_links}/${gA.pdf_detection_rate.total_known_pdf_links})`,
+      `2. Download Success Rate: ${gA.download_success_rate.download_success_rate_pct != null ? `${gA.download_success_rate.download_success_rate_pct.toFixed(2)}%` : "N/A"} (${gA.download_success_rate.successfully_downloaded_pdfs}/${gA.download_success_rate.total_detected_valid_pdfs})`,
+      `3. SacreBLEU Score: Corpus BLEU-4 = ${formatScore(gA.bleu_score.corpus_bleu_4)} | Avg BLEU-1 = ${formatScore(gA.bleu_score.average_bleu_1)} | Avg BLEU-4 = ${formatScore(gA.bleu_score.average_bleu_4)}`,
+      `4. ROUGE-L (F1): ${gA.rouge_l.average_rouge_l_f1 != null ? `${gA.rouge_l.average_rouge_l_f1.toFixed(2)}%` : "N/A"} (P: ${formatScore(gA.rouge_l.average_rouge_l_precision)}%, R: ${formatScore(gA.rouge_l.average_rouge_l_recall)}%)`,
+      `5. Semantic Similarity (${gA.semantic_comparison?.model_name || "sentence-transformers/all-MiniLM-L6-v2"}): ${gA.semantic_comparison?.average_semantic_similarity != null ? `${gA.semantic_comparison.average_semantic_similarity.toFixed(2)}%` : "N/A"}`,
+      "",
+      "=== Per-Document Breakdown ===",
+    ];
+    for (const row of gA.rouge_l.per_document || []) {
+      const b = gA.bleu_score.per_document.find((item) => item.document_name === row.document_name);
+      const s = gA.semantic_comparison?.per_document.find((item) => item.document_name === row.document_name);
+      lines.push(
+        `- ${row.document_name}: BLEU-1=${b ? b.bleu_1.toFixed(2) : "N/A"}, BLEU-4=${b ? b.bleu_4.toFixed(2) : "N/A"}, ROUGE-L F1=${row.rouge_l_f1.toFixed(2)}%, P=${row.rouge_l_precision.toFixed(2)}%, R=${row.rouge_l_recall.toFixed(2)}%, SemanticSim=${s ? `${s.semantic_similarity.toFixed(2)}%` : "N/A"}`
+      );
+    }
+    lines.push(
+      "",
+      "=== Processing Time (SQLite) ===",
+      `Documents Measured: ${gB.processing_time.documents_measured}`,
+      `Avg Total / Document: ${formatSeconds(gB.processing_time.avg_total_time_per_doc_sec)}`,
+      `Avg Download Time: ${formatSeconds(gB.processing_time.avg_download_time_sec)}`,
+      `Avg Extraction Time: ${formatSeconds(gB.processing_time.avg_extraction_time_sec)}`,
+      `Avg Summarization Time: ${formatSeconds(gB.processing_time.avg_summarization_time_sec)}`,
+      `Avg Time / Page: ${formatSeconds(gB.processing_time.avg_processing_time_per_page_sec)}`
+    );
+    const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "docsum_evaluation_report.txt";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const det = snapshot?.group_a.pdf_detection_rate;
   const dl = snapshot?.group_a.download_success_rate;
   const bleu = snapshot?.group_a.bleu_score;
   const rouge = snapshot?.group_a.rouge_l;
+  const semantic = snapshot?.group_a.semantic_comparison;
   const procTime = snapshot?.group_b.processing_time;
 
   return (
@@ -88,17 +120,22 @@ export function EvaluationPage() {
             Evaluation Metrics
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Select PDFs and evaluate against their human reference summary drafts using SacreBLEU and ROUGE-L.
+            Workflow-specific evaluation of the PDFs found in the current submitted URL using SacreBLEU, ROUGE-L, and all-MiniLM-L6-v2.
           </p>
+          {snapshot?.target_url && (
+            <p className="mt-1 text-xs font-medium text-indigo-700">
+              Current Workflow URL: <span className="font-mono">{snapshot.target_url}</span>
+            </p>
+          )}
         </div>
 
         <button
           type="button"
-          disabled={evaluating || (availableDocs.length > 0 && selectedNames.length === 0)}
-          onClick={() => void handleRunEvaluation()}
+          disabled={evaluating || availableDocs.length === 0}
+          onClick={() => void handleSaveEvaluation()}
           className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-indigo-700 disabled:opacity-60"
         >
-          {evaluating ? "Evaluating..." : `Evaluate Selected PDFs (${selectedNames.length})`}
+          {evaluating ? "Saving..." : "Save Evaluation"}
         </button>
       </div>
 
@@ -126,7 +163,7 @@ export function EvaluationPage() {
               Evaluation Metrics
             </h2>
 
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
               {/* 1. PDF Detection Rate */}
               <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs">
                 <p className="text-xs font-medium text-slate-500">1. PDF Detection Rate</p>
@@ -198,6 +235,24 @@ export function EvaluationPage() {
                   Longest common subsequence similarity (0–100).
                 </p>
               </div>
+
+              {/* 5. Semantic Comparison (all-MiniLM-L6-v2) */}
+              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs">
+                <p className="text-xs font-medium text-slate-500">5. Semantic Similarity</p>
+                <p className="mt-2 text-2xl font-semibold text-slate-900 tabular-nums">
+                  {semantic?.average_semantic_similarity != null
+                    ? `${semantic.average_semantic_similarity.toFixed(2)}%`
+                    : "Not evaluated yet"}
+                </p>
+                <p className="mt-2 text-xs text-slate-600 tabular-nums">
+                  {semantic && semantic.evaluated_count > 0
+                    ? `BART vs. Human Ref (${semantic.evaluated_count} docs)`
+                    : semantic?.note || "Select PDFs to compare."}
+                </p>
+                <p className="mt-2 text-[11px] text-slate-400">
+                  Model: {semantic?.model_name || "sentence-transformers/all-MiniLM-L6-v2"}
+                </p>
+              </div>
             </div>
 
             {/* Per-document BLEU / ROUGE-L Table */}
@@ -217,13 +272,17 @@ export function EvaluationPage() {
                         <th className="px-4 py-2.5 font-medium">BLEU-4</th>
                         <th className="px-4 py-2.5 font-medium">ROUGE-L F1</th>
                         <th className="px-4 py-2.5 font-medium">Precision</th>
-                        <th className="px-5 py-2.5 font-medium">Recall</th>
+                        <th className="px-4 py-2.5 font-medium">Recall</th>
+                        <th className="px-5 py-2.5 font-medium">Semantic Sim (MiniLM)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 tabular-nums">
                       {(rouge?.per_document || []).map((row, idx) => {
                         const bleuRow = bleu?.per_document.find(
                           (b) => b.document_name === row.document_name
+                        );
+                        const semRow = semantic?.per_document.find(
+                          (s) => s.document_name === row.document_name
                         );
                         return (
                           <tr key={`${row.document_name}-${idx}`}>
@@ -242,8 +301,11 @@ export function EvaluationPage() {
                             <td className="px-4 py-2.5 text-slate-600">
                               {row.rouge_l_precision.toFixed(2)}%
                             </td>
-                            <td className="px-5 py-2.5 text-slate-600">
+                            <td className="px-4 py-2.5 text-slate-600">
                               {row.rouge_l_recall.toFixed(2)}%
+                            </td>
+                            <td className="px-5 py-2.5 font-medium text-emerald-700">
+                              {semRow ? `${semRow.semantic_similarity.toFixed(2)}%` : "—"}
                             </td>
                           </tr>
                         );
@@ -255,56 +317,31 @@ export function EvaluationPage() {
             )}
           </section>
 
-          {/* Select PDFs & Human Reference Drafts */}
+          {/* Human Reference Summary Drafts */}
           {availableDocs.length > 0 && (
             <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    Select PDFs &amp; Human Reference Summary Drafts
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Check the PDFs you want to score ({selectedNames.length} of {availableDocs.length} selected) and click Evaluate Selected PDFs.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedNames(availableDocs.map((d) => d.document_name))}
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                  >
-                    Select All
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedNames([])}
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                  >
-                    Clear
-                  </button>
-                </div>
+              <div className="border-b border-slate-200 px-5 py-3.5">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Human Reference Summary Drafts ({availableDocs.length})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Reference drafts used to score SacreBLEU, ROUGE-L (F1), and semantic similarity across all completed PDFs.
+                </p>
               </div>
 
               <div className="divide-y divide-slate-100">
                 {availableDocs.map((doc, idx) => {
-                  const checked = selectedNames.includes(doc.document_name);
                   const isOpen = expandedDoc === doc.document_name;
                   return (
                     <div key={doc.document_name} className="px-5 py-3">
                       <div className="flex flex-wrap items-center justify-between gap-3">
-                        <label className="flex cursor-pointer items-center gap-3 text-xs font-medium text-slate-900">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleDoc(doc.document_name)}
-                            className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
-                          />
+                        <div className="flex items-center gap-3 text-xs font-medium text-slate-900">
                           <span className="text-slate-400 tabular-nums">{idx + 1}.</span>
                           <span>{doc.document_name}</span>
                           <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-normal text-slate-600">
                             {doc.has_ccac_reference ? "Human Reference Draft" : "Source Abstract"}
                           </span>
-                        </label>
+                        </div>
 
                         <button
                           type="button"

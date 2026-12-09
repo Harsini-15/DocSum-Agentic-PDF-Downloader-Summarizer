@@ -4,14 +4,14 @@ DocSum crawls websites for PDF links, validates and downloads new PDFs, extracts
 
 ## Features
 
-- Bounded same-domain BFS crawling with a preview-only mode
+- Dynamic priority-guided same-domain BFS crawling with a preview-only mode
 - PDF response and `%PDF-` signature validation
 - SQLite duplicate detection and summary reuse
-- PyMuPDF extraction and optional hierarchical chunking for long documents
-- BART summarization through Hugging Face inference, with optional local fallback
+- PyMuPDF extraction and hierarchical technical-signal chunking for long documents
+- BART summarization through Hugging Face inference, with local fallback
+- Downloadable `.txt` summary export (`GET /documents/{doc_id}/summary`)
 - FastAPI backend and React/TypeScript dashboard
-- Reference-based BLEU/ROUGE and operational evaluation metrics
-- Direct PDF URL and local PDF upload options
+- Reference-based SacreBLEU, ROUGE-L, `all-MiniLM-L6-v2` semantic similarity, and operational evaluation metrics
 
 The crawler uses ordinary HTTP requests and reports HTTP 403 blocks instead of launching browser automation. An accessible sitemap can be used as an additional source of links. Selenium, Playwright, and hard-coded site-specific seed fallbacks are not part of the application.
 
@@ -41,8 +41,12 @@ npm run build
 
 - Enter a public website URL and choose **Start Crawl** to preview discovered PDF links without downloading.
 - Choose **Process PDFs** to run the full workflow and follow progress on the Workflow page.
-- View saved summaries and documents on Results & Registry.
-- Use Manual PDF Input to process a directly accessible PDF URL or upload a local PDF.
+- View and download saved summaries (`.txt`) and PDFs on **Results & Registry**.
+- Use **Manual PDF Input** at the bottom of Submit URL to process a direct PDF URL or upload a local PDF.
+- Three built-in CCAC test pages are served for duplicate-detection verification:
+  - `/content/oil-and-gas-methane-partnership-technical-guidance-documents` (all 10 PDFs)
+  - `/content/oil-and-gas-methane-partnership-technical-guidance-documents-part1` (first 6 PDFs: TGD1–TGD6)
+  - `/content/oil-and-gas-methane-partnership-technical-guidance-documents-part2` (5 PDFs: TGD6–TGD9 & Appendix A, overlapping on TGD6)
 
 ## Evaluation
 
@@ -50,9 +54,10 @@ The Evaluation page automatically computes and displays the four mandatory metri
 
 1. **PDF Detection Rate**: Compares detected PDF URLs against the expected CCAC inventory (when CCAC documents are present) or discovered registry links.
 2. **Download Success Rate**: Percentage of valid detected PDFs successfully saved (`Success` or `Previously downloaded`).
-3. **SacreBLEU Score (BLEU-1 / BLEU-4 & Corpus BLEU-4)**: Calculated via `sacrebleu` (`13a` tokenizer) comparing generated summaries against source-grounded extractive references.
+3. **SacreBLEU Score (BLEU-1 / BLEU-4 & Corpus BLEU-4)**: Calculated via `sacrebleu` (`13a` tokenizer) comparing generated summaries against human reference drafts.
 4. **ROUGE-L (F1 / Precision / Recall)**: Calculated via `rouge-score` (`use_stemmer=True`, `0–100` scale).
-5. **Processing Time**: Download, extraction, summarization, total per-document, per-page, fresh run, and repeat-run reuse averages from SQLite.
+5. **Semantic Similarity (`all-MiniLM-L6-v2`)**: Cosine similarity comparing BART summaries against human references using `sentence-transformers/all-MiniLM-L6-v2`.
+6. **Processing Time**: Download, extraction, summarization, total per-document, per-page, fresh run, and repeat-run reuse averages from SQLite.
 
 For faster runs, keep crawl depth/page limits modest, process only necessary sites, use a hosted summarization model appropriate to the available inference quota, and reuse SQLite summaries on repeat crawls. Local BART fallback can be slow on CPU; disable it when hosted inference is preferred and available. Long-PDF hierarchical chunking increases model calls and processing time.
 

@@ -43,7 +43,12 @@ async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
 export const api = {
   getHealth: () => requestJson<HealthResponse>("/health"),
 
-  crawlWebsite: (payload: { website_url: string; max_depth: number; max_pages: number }) =>
+  crawlWebsite: (payload: {
+    website_url: string;
+    max_depth: number;
+    max_pages: number;
+    dynamic_bfs?: boolean;
+  }) =>
     requestJson<CrawlResponse>("/crawl", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -53,6 +58,7 @@ export const api = {
     website_url: string;
     max_depth: number;
     max_pages: number;
+    dynamic_bfs?: boolean;
     hf_token?: string;
   }) =>
     requestJson<{ run_id: string; status: string; website_url: string; message: string }>(

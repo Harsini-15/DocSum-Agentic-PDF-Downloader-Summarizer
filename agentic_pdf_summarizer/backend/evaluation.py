@@ -10,6 +10,7 @@ import sacrebleu
 from rouge_score import rouge_scorer
 from sacrebleu.metrics import BLEU
 
+from backend.comparison import compute_semantic_similarity_scores
 from backend.database import PDFDatabase, utc_now_iso
 from backend.url_utils import normalize_url
 
@@ -247,6 +248,7 @@ def build_auto_evaluation_inputs(
     *,
     selected_document_names: list[str] | None = None,
     reference_overrides: dict[str, str] | None = None,
+    active_website_url: str | None = None,
 ) -> tuple[list[str], list[dict[str, str]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Build detection URLs, reference pairs, available docs list, and scoped docs from SQLite."""
     if not documents:
@@ -300,10 +302,28 @@ def build_auto_evaluation_inputs(
                 if parsed.scheme and parsed.netloc:
                     origin = f"{parsed.scheme}://{parsed.netloc}"
                     break
-        urls_for_detection = [
-            f"{origin}/sites/default/files/resources/{item.pdf_filename}"
-            for item in CCAC_GUIDANCE_ITEMS
-        ]
+        active_path = urlsplit(active_website_url or "").path.rstrip("/").removesuffix(".html")
+        if active_path.endswith("-part1"):
+            expected_items = CCAC_GUIDANCE_ITEMS[:6]
+        elif active_path.endswith("-part2"):
+            expected_items = CCAC_GUIDANCE_ITEMS[5:]
+        elif "/content/oil-and-gas-methane-partnership-technical-guidance-documents" in active_path or not active_website_url:
+            expected_items = CCAC_GUIDANCE_ITEMS
+        else:
+            expected_items = ()
+        if expected_items:
+            urls_for_detection = [
+                f"{origin}/sites/default/files/resources/{item.pdf_filename}"
+                for item in expected_items
+            ]
+        else:
+            urls_for_detection = sorted(
+                {
+                    u
+                    for d in scoped_docs
+                    if d.get("pdf_url") and (u := normalize_url(d["pdf_url"]))
+                }
+            )
     else:
         urls_for_detection = sorted(
             {
@@ -334,27 +354,78 @@ def build_live_evaluation_snapshot(
     target_url: str | None = None,
     selected_document_names: list[str] | None = None,
     reference_overrides: dict[str, str] | None = None,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
-    """Build current operational, reference-based quality, and timing metrics."""
-    documents = db.list_documents(limit=10000)
+    """Build workflow-specific operational, reference-based quality, and timing metrics."""
+    all_documents = db.list_documents(limit=10000)
+    extracted_by_url = {
+        norm: row.get("extracted_text") or ""
+        for row in db.list_documents_for_evaluation()
+        if row.get("pdf_url") and (norm := normalize_url(row["pdf_url"]))
+    }
+    for d in all_documents:
+        if not d.get("extracted_text") and d.get("pdf_url"):
+            norm_d = normalize_url(d["pdf_url"])
+            if norm_d and norm_d in extracted_by_url:
+                d["extracted_text"] = extracted_by_url[norm_d]
     runs = db.list_workflow_runs(limit=50)
     latest = db.get_latest_evaluation_report()
+
+    active_run: dict[str, Any] | None = None
+    if run_id:
+        active_run = db.get_workflow_run(run_id)
+    elif runs:
+        active_run = runs[0]
+
+    if active_run is not None:
+        run_docs = active_run.get("documents") or []
+        run_urls = {
+            norm
+            for d in run_docs
+            if (raw_u := d.get("pdf_url") or d.get("source_url")) and (norm := normalize_url(raw_u))
+        }
+        run_names = {d.get("document_name") for d in run_docs if d.get("document_name")}
+        by_url = {
+            norm: d
+            for d in all_documents
+            if d.get("pdf_url") and (norm := normalize_url(d["pdf_url"]))
+        }
+        documents = []
+        seen_urls: set[str] = set()
+        for rdoc in run_docs:
+            raw_u = rdoc.get("pdf_url") or rdoc.get("source_url") or ""
+            norm_u = normalize_url(raw_u) if raw_u else None
+            if norm_u and norm_u in by_url and norm_u not in seen_urls:
+                documents.append(by_url[norm_u])
+                seen_urls.add(norm_u)
+            elif norm_u and norm_u not in seen_urls:
+                documents.append(rdoc)
+                seen_urls.add(norm_u)
+        if not documents and run_names:
+            documents = [d for d in all_documents if d.get("document_name") in run_names]
+        active_website_url = active_run.get("website_url")
+        runs_for_timing = [active_run]
+    else:
+        documents = all_documents
+        active_website_url = None
+        runs_for_timing = runs
 
     auto_urls, auto_pairs, available_documents, scoped_docs = build_auto_evaluation_inputs(
         documents,
         selected_document_names=selected_document_names,
         reference_overrides=reference_overrides,
+        active_website_url=active_website_url,
     )
 
     urls_for_detection = ground_truth_urls if ground_truth_urls is not None else auto_urls
     pairs_for_quality = summary_pairs if summary_pairs is not None else auto_pairs
 
     detection = compute_pdf_detection_rate(
-        [doc["pdf_url"] for doc in scoped_docs],
+        [doc.get("pdf_url") or doc.get("source_url") or "" for doc in scoped_docs if doc.get("pdf_url") or doc.get("source_url")],
         urls_for_detection,
     )
     download = compute_download_success_rate(scoped_docs)
-    latest_run_overview = (runs[0].get("overview") or {}) if runs else {}
+    latest_run_overview = (active_run.get("overview") or {}) if active_run else {}
     downloaded_count = download["successfully_downloaded_pdfs"]
     registry_count = len(scoped_docs)
     effective_availability = (
@@ -362,10 +433,9 @@ def build_live_evaluation_snapshot(
     )
     bleu = compute_bleu_scores(pairs_for_quality)
     rouge = compute_rouge_l_scores(pairs_for_quality)
-    processing = compute_processing_time_metrics(scoped_docs, runs)
-    target = target_url or (latest.get("target_url") if latest else None) or (
-        runs[0].get("website_url") if runs else None
-    )
+    semantic = compute_semantic_similarity_scores(pairs_for_quality)
+    processing = compute_processing_time_metrics(scoped_docs, runs_for_timing)
+    target = target_url or active_website_url or (latest.get("target_url") if latest else None)
 
     table = [
         {"metric": "PDF Detection Rate", "value": _percent(detection["detection_rate_pct"])},
@@ -411,6 +481,7 @@ def build_live_evaluation_snapshot(
             },
             "bleu_score": bleu,
             "rouge_l": rouge,
+            "semantic_comparison": semantic,
         },
         "group_b": {
             "processing_time": processing,

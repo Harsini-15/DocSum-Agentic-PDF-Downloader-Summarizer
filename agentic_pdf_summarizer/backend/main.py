@@ -90,6 +90,7 @@ def _execute_workflow_task(
         req.website_url,
         max_depth=req.max_depth,
         max_pages=req.max_pages,
+        dynamic_bfs=req.dynamic_bfs,
         run_id=run_id,
     )
 
@@ -123,6 +124,7 @@ async def crawl_website(
                 req.website_url,
                 max_depth=req.max_depth,
                 max_pages=req.max_pages,
+                dynamic_bfs=req.dynamic_bfs,
             )
         )
     except ValueError as exc:
@@ -372,6 +374,26 @@ def download_local_pdf(
     )
 
 
+@app.get("/documents/{doc_id}/summary", tags=["Documents"])
+def download_document_summary(
+    doc_id: int,
+    db: PDFDatabase = Depends(get_db),
+) -> Response:
+    """Download the structured BART summary for a stored PDF document as a .txt file."""
+    from fastapi.responses import Response
+    from backend.summary_exporter import build_downloadable_summary_text
+
+    doc = db.get_by_id(doc_id)
+    if not doc or not doc.get("summary"):
+        raise HTTPException(status_code=404, detail="Summary not available for this document.")
+    filename, content = build_downloadable_summary_text(doc)
+    return Response(
+        content=content,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @app.post("/registry/reset", tags=["Documents"])
 def reset_sqlite_registry(
     settings: Settings = Depends(get_settings),
@@ -396,9 +418,12 @@ def reset_sqlite_registry(
 
 
 @app.get("/evaluation", tags=["Evaluation"])
-def get_evaluation(db: PDFDatabase = Depends(get_db)) -> dict[str, Any]:
-    """Return current live operational, BLEU, ROUGE-L, and timing metrics."""
-    return build_live_evaluation_snapshot(db)
+def get_evaluation(
+    run_id: str | None = None,
+    db: PDFDatabase = Depends(get_db),
+) -> dict[str, Any]:
+    """Return workflow-specific live operational, BLEU, ROUGE-L, and timing metrics."""
+    return build_live_evaluation_snapshot(db, run_id=run_id)
 
 
 @app.post("/evaluation/auto", tags=["Evaluation"])
@@ -406,13 +431,15 @@ def run_auto_evaluation(
     req: AutoEvaluationRequest | None = None,
     db: PDFDatabase = Depends(get_db),
 ) -> dict[str, Any]:
-    """Compute and persist automatic evaluation metrics for all or selected SQLite documents."""
+    """Compute and persist workflow-specific automatic evaluation metrics."""
+    run_id = req.run_id if req else None
     selected = req.selected_document_names if req else None
     overrides = req.reference_overrides if req else None
     snapshot = build_live_evaluation_snapshot(
         db,
         selected_document_names=selected,
         reference_overrides=overrides,
+        run_id=run_id,
     )
     snapshot["report_name"] = "Evaluation Report"
     return db.save_evaluation_report("Evaluation Report", snapshot["target_url"], snapshot)
@@ -439,6 +466,10 @@ try:
     from scripts.serve_local_ccac_mirror import (
         MAIN_CCAC_HTML_FILE,
         MAIN_CCAC_PATH,
+        PART1_CCAC_HTML_FILE,
+        PART1_CCAC_PATH,
+        PART2_CCAC_HTML_FILE,
+        PART2_CCAC_PATH,
         RESOURCES_HTML_DIR,
         RESOURCES_PDF_DIR,
         ensure_mirror_ready,
@@ -453,6 +484,20 @@ try:
         if not MAIN_CCAC_HTML_FILE.exists():
             raise HTTPException(status_code=404, detail="CCAC main page not found")
         return FileResponse(MAIN_CCAC_HTML_FILE, media_type="text/html")
+
+    @app.api_route(PART1_CCAC_PATH, methods=["GET", "HEAD"], include_in_schema=False)
+    @app.api_route(f"{PART1_CCAC_PATH}.html", methods=["GET", "HEAD"], include_in_schema=False)
+    def serve_ccac_part1_page() -> FileResponse:
+        if not PART1_CCAC_HTML_FILE.exists():
+            raise HTTPException(status_code=404, detail="CCAC part 1 page not found")
+        return FileResponse(PART1_CCAC_HTML_FILE, media_type="text/html")
+
+    @app.api_route(PART2_CCAC_PATH, methods=["GET", "HEAD"], include_in_schema=False)
+    @app.api_route(f"{PART2_CCAC_PATH}.html", methods=["GET", "HEAD"], include_in_schema=False)
+    def serve_ccac_part2_page() -> FileResponse:
+        if not PART2_CCAC_HTML_FILE.exists():
+            raise HTTPException(status_code=404, detail="CCAC part 2 page not found")
+        return FileResponse(PART2_CCAC_HTML_FILE, media_type="text/html")
 
     @app.api_route("/resources/{slug:path}", methods=["GET", "HEAD"], include_in_schema=False)
     def serve_ccac_resource_page(slug: str) -> FileResponse:

@@ -39,11 +39,11 @@ flowchart LR
 | Python | Backend implementation | Mature HTTP, PDF, and ML ecosystem; easy to test and operate locally. |
 | FastAPI + Pydantic | REST API and input/output validation | Typed request validation and OpenAPI docs with little framework overhead. |
 | LangGraph | Explicit workflow state and routing | Makes stages, failures, retries, and run observability explicit; a simple linear script would be smaller but less expressive for per-document outcomes. |
-| HTTPX + BeautifulSoup + bounded BFS | Website retrieval and link traversal | Lightweight, predictable HTTP fetching with clear crawl limits; avoids browser runtime and driver installation. It will not render JavaScript-only pages. |
+| HTTPX + BeautifulSoup + dynamic BFS | Website retrieval and link traversal | Priority-guided BFS scores technical/resource links and adapts depth/page budgets automatically; lightweight HTTP fetching without browser overhead. |
 | SQLite | Document registry, workflow runs, and evaluation history | No database server or setup required, ideal for a single-user/local application; multi-user deployments may need a server database. |
 | PyMuPDF | PDF text and metadata extraction | Fast native PDF parsing with page-level output; scanned-image OCR is not included. |
-| Hugging Face BART | Structured abstractive summaries | Reuses a summarization model and supports hosted inference; requires a valid inference configuration and is not a factuality guarantee. |
-| SacreBLEU + rouge-score | Reference-based summary evaluation | Computes BLEU-1/BLEU-4 and ROUGE-L locally against user-provided human references; no judge API calls or external evaluation service are needed. |
+| Hugging Face BART | Structured abstractive summaries | Reuses a summarization model with technical-signal chunk selection and local fallback. |
+| SacreBLEU + rouge-score + `all-MiniLM-L6-v2` | Reference-based & semantic evaluation | Computes BLEU-1/BLEU-4, ROUGE-L, and semantic cosine similarity locally against human reference drafts. |
 | React + TypeScript + Vite | Web dashboard | Component-based UI with typed API contracts and a fast development/build loop. |
 | pytest | Backend tests | Covers deterministic URL, crawler, downloader, workflow, and API behavior. |
 
@@ -68,7 +68,7 @@ Failures are tracked per document so one invalid or unsupported PDF does not pre
 
 ## Evaluation behavior
 
-`GET /evaluation` automatically computes current operational, quality, and timing metrics from SQLite via `build_auto_evaluation_inputs()` and `build_live_evaluation_snapshot()`. `POST /evaluation/auto` computes and persists the automatic snapshot to `evaluation_reports` (and `POST /evaluation/compute` remains available for custom programmatic evaluation). `backend/evaluation.py` uses SacreBLEU (`13a` tokenizer) for per-document BLEU-1/BLEU-4 and corpus BLEU-4, plus `rouge-score` for per-document and macro-average ROUGE-L precision, recall, and F1 against source-grounded extractive references. No LLM judge or external evaluation call is made.
+`GET /evaluation` automatically computes current operational, quality, and timing metrics from SQLite via `build_auto_evaluation_inputs()` and `build_live_evaluation_snapshot()`. `POST /evaluation/auto` evaluates all completed SQLite PDFs against human reference drafts (or editable overrides) and persists the snapshot to `evaluation_reports`. `backend/evaluation.py` uses SacreBLEU (`13a` tokenizer) for per-document BLEU-1/BLEU-4 and corpus BLEU-4, `rouge-score` for ROUGE-L precision/recall/F1, and `backend/comparison.py` (`sentence-transformers/all-MiniLM-L6-v2`) for semantic cosine similarity. `GET /documents/{doc_id}/summary` exports any document's structured summary as a `.txt` download via `backend/summary_exporter.py`. Three CCAC test pages (`/content/...`, `...-part1` with 6 docs, `...-part2` with 5 docs overlapping on TGD6) are served by `backend/main.py` and `scripts/serve_local_ccac_mirror.py`.
 
 - **PDF Detection Rate**: Compares registry URLs against the expected CCAC PDF inventory (when CCAC documents are present) or discovered registry links.
 - **Download Success Rate**: Reports successful downloads (`Success` / `Previously downloaded`) against valid PDF candidates.
@@ -79,15 +79,17 @@ Failures are tracked per document so one invalid or unsupported PDF does not pre
 
 ```text
 backend/
+  comparison.py      Local all-MiniLM-L6-v2 semantic similarity comparison
   config.py          Runtime settings and environment loading
-  crawler.py         HTTPX BFS, link extraction, sitemap handling, block reporting
+  crawler.py         HTTPX dynamic BFS, link scoring, sitemap handling, block reporting
   database.py        SQLite schema and persistence
   downloader.py      Safe HTTP PDF download and signature validation
-  evaluation.py      Reference-based scores and operational metrics
+  evaluation.py      Reference-based SacreBLEU, ROUGE-L, semantic & operational metrics
   extractor.py       PyMuPDF extraction and input-size checks
   main.py            FastAPI application and endpoints
   schemas.py         Pydantic API models
   summarizer.py      Hosted/local BART summarization
+  summary_exporter.py Downloadable .txt summary formatter
   url_utils.py       URL normalization, scope checks, and SSRF guards
   workflow.py        LangGraph workflow
 frontend/src/

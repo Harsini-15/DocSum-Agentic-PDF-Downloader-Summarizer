@@ -24,6 +24,7 @@ class WorkflowState(TypedDict, total=False):
     website_url: str
     max_depth: int
     max_pages: int
+    dynamic_bfs: bool
     crawled_page_urls: list[str]
     blocked_page_urls: list[str]
     discovered_pdf_urls: list[dict[str, Any]]
@@ -126,6 +127,7 @@ class AgenticPDFWorkflow:
                 state["website_url"],
                 max_depth=state.get("max_depth"),
                 max_pages=state.get("max_pages"),
+                dynamic_bfs=state.get("dynamic_bfs", True),
             )
         except ValueError as exc:
             self._emit(state, "website_crawling", "Failed", str(exc))
@@ -926,6 +928,7 @@ class AgenticPDFWorkflow:
         *,
         max_depth: int | None = None,
         max_pages: int | None = None,
+        dynamic_bfs: bool = True,
         run_id: str | None = None,
     ) -> dict[str, Any]:
         """Execute the full LangGraph workflow synchronously for a website URL."""
@@ -939,6 +942,7 @@ class AgenticPDFWorkflow:
             "website_url": website_url,
             "max_depth": eff_depth,
             "max_pages": eff_pages,
+            "dynamic_bfs": dynamic_bfs,
         }
         return self._invoke_and_finalize(rid, initial_state)
 

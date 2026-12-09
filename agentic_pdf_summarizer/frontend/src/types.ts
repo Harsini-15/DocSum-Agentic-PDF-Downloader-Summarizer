@@ -168,6 +168,19 @@ export interface RougeDocumentScore {
   rouge_l_recall: number;
 }
 
+export interface SemanticComparisonDocument {
+  document_name: string;
+  semantic_similarity: number;
+}
+
+export interface SemanticComparisonScores {
+  model_name: string;
+  evaluated_count: number;
+  average_semantic_similarity: number | null;
+  per_document: SemanticComparisonDocument[];
+  note?: string;
+}
+
 export interface RougeLScores {
   evaluated_count: number;
   average_rouge_l_f1: number | null;
@@ -224,6 +237,7 @@ export interface EvaluationSnapshot {
     };
     bleu_score: BleuScores;
     rouge_l: RougeLScores;
+    semantic_comparison?: SemanticComparisonScores;
   };
   group_b: {
     processing_time: ProcessingTimeMetrics;

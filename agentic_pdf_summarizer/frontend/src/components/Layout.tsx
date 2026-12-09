@@ -19,8 +19,8 @@ export function Layout({ activePage, onNavigate, children }: LayoutProps) {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Top Navigation */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
+        <div className="mx-auto flex w-full flex-wrap items-center justify-between gap-4 px-5 py-3 sm:px-8">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-2xs">
               <FileSearch className="h-5 w-5" />
@@ -60,7 +60,7 @@ export function Layout({ activePage, onNavigate, children }: LayoutProps) {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">{children}</main>
+      <main className="mx-auto w-full px-5 py-6 sm:px-8">{children}</main>
     </div>
   );
 }

@@ -40,14 +40,16 @@ The Submit URL form starts empty: enter a public `http://` or `https://` website
 
 ## Process a website
 
-- **Start Crawl** calls `POST /crawl` and previews PDF links found by bounded, same-domain BFS. It does not download PDFs or generate summaries.
+- **Start Crawl** calls `POST /crawl` and previews PDF links found by dynamic priority-guided same-domain BFS (default depth `1`, max `15` pages, adaptive priority enabled). It does not download PDFs or generate summaries.
 - **Process PDFs** starts the complete workflow: crawl, discover and validate PDFs, check the SQLite registry, download new PDFs, extract text, generate summaries, and save results.
+- **Manual PDF Input (Fallback for Protected Websites)** at the bottom of Submit URL lets you process a direct PDF URL (`POST /manual/pdf-url`) or upload a local PDF file (`POST /manual/upload`) through the same validation, SHA-256 deduplication, PyMuPDF extraction, and BART summarization pipeline.
 - **Workflow** shows the run stages, status, events, and recent runs. The page polls while a run is active.
-- **Results & Registry** shows summaries for the latest run or saved documents.
+- **Results & Registry** shows summaries for the latest run or saved documents, with **View Summary** and **Download Summary** (`.txt`) actions per document.
 
-The crawler uses ordinary HTTP requests. If a site returns HTTP 403, DocSum reports the block and may still use an accessible `robots.txt`/sitemap. It does not use Selenium, Playwright, CAPTCHA solving, or browser automation. If a site blocks access, use an authorized direct PDF URL or upload a PDF through the Manual PDF Input section.
-
-Manual URL submission and PDF upload use the same validation, deduplication, extraction, and summarization steps. Uploads are checked for a PDF signature and deduplicated by SHA-256.
+### Built-in CCAC Test Pages (Duplicate Verification)
+1. `/content/oil-and-gas-methane-partnership-technical-guidance-documents` — all 10 documents
+2. `/content/oil-and-gas-methane-partnership-technical-guidance-documents-part1` — first 6 documents (TGD1–TGD6)
+3. `/content/oil-and-gas-methane-partnership-technical-guidance-documents-part2` — 5 documents (TGD6–TGD9 & Appendix A; overlaps on TGD6 to verify SQLite duplicate detection)
 
 ## Evaluation
 
@@ -55,10 +57,11 @@ Opening **Evaluation** automatically computes and displays the mandatory metrics
 
 1. **1. PDF Detection Rate**: Automatically evaluates detected PDF links against the CCAC inventory (or discovered registry links).
 2. **2. Download Success Rate**: Computed live from SQLite download outcomes (`Saved Valid PDFs / Valid Detected × 100`).
-3. **3. SacreBLEU Score**: Corpus BLEU-4 and per-document BLEU-1 / BLEU-4 (`13a` tokenizer) scored automatically against source-grounded extractive references.
+3. **3. SacreBLEU Score**: Corpus BLEU-4 and per-document BLEU-1 / BLEU-4 (`13a` tokenizer) scored against human reference drafts.
 4. **4. ROUGE-L (F1)**: Aggregate and per-document ROUGE-L F1, Precision, and Recall (`0–100` scale).
-5. **Per-Document BLEU & ROUGE-L Breakdown**: Table displaying `BLEU-1`, `BLEU-4`, `ROUGE-L F1`, `Precision`, and `Recall` for each summarized PDF.
-6. **Processing Time**: Live SQLite averages for download, extraction, summarization, total-per-document, per-page, fresh workflow, and repeat-run reuse timings.
+5. **5. Semantic Similarity (`all-MiniLM-L6-v2`)**: Embedding cosine similarity comparing BART summaries against human references.
+6. **Per-Document BLEU & ROUGE-L Breakdown**: Table displaying `BLEU-1`, `BLEU-4`, `ROUGE-L F1`, `Precision`, `Recall`, and `Semantic Sim (MiniLM)` for each selected PDF.
+7. **Processing Time**: Live SQLite averages for download, extraction, summarization, total-per-document, per-page, fresh workflow, and repeat-run reuse timings.
 
 Click **Save Evaluation Snapshot** (`POST /evaluation/auto`) to persist the current evaluation report to SQLite.
 

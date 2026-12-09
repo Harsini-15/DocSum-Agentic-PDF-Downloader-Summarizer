@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: docsum-agentic-pdf-summarizer
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: ALLOW_PRIVATE_URLS
+        value: "true"
+      - key: SUMMARIZE_LONG_PDFS
+        value: "true"
+      - key: ENABLE_LOCAL_BART_FALLBACK
+        value: "true"
+      - key: HF_TOKEN
+        sync: false
+    disk:
+      name: docsum-data
+      mountPath: /app/data
+      sizeGB: 1

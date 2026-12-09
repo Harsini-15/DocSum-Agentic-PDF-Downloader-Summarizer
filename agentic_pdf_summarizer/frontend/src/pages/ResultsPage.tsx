@@ -327,17 +327,28 @@ export function ResultsPage({ activeRunId, refreshSignal, onNavigate }: ResultsP
                         </div>
                       </td>
                       <td className="px-5 py-3.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedDoc(doc)}
-                          className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                            doc.summary
-                              ? "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
-                              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                          }`}
-                        >
-                          {doc.summary ? "View Summary" : "Inspect"}
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          {doc.id != null && doc.summary && (
+                            <a
+                              href={`/documents/${doc.id}/summary`}
+                              download
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+                            >
+                              Download Summary
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedDoc(doc)}
+                            className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                              doc.summary
+                                ? "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                            }`}
+                          >
+                            {doc.summary ? "View Summary" : "Inspect"}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

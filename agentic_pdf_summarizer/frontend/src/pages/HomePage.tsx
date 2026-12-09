@@ -30,8 +30,6 @@ function validateClientUrl(raw: string): string | null {
 
 export function HomePage({ health, onWorkflowStarted }: HomePageProps) {
   const [websiteUrl, setWebsiteUrl] = useState("");
-  const [maxDepth, setMaxDepth] = useState(1);
-  const [maxPages, setMaxPages] = useState(15);
 
   const [validationError, setValidationError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -59,8 +57,9 @@ export function HomePage({ health, onWorkflowStarted }: HomePageProps) {
     try {
       const res = await api.startProcessAsync({
         website_url: websiteUrl.trim(),
-        max_depth: maxDepth,
-        max_pages: maxPages,
+        max_depth: 1,
+        max_pages: 15,
+        dynamic_bfs: true,
       });
       onWorkflowStarted(res.run_id);
     } catch (error) {
@@ -83,8 +82,9 @@ export function HomePage({ health, onWorkflowStarted }: HomePageProps) {
     try {
       const res = await api.crawlWebsite({
         website_url: websiteUrl.trim(),
-        max_depth: maxDepth,
-        max_pages: maxPages,
+        max_depth: 1,
+        max_pages: 15,
+        dynamic_bfs: true,
       });
       setCrawlPreview(res);
     } catch (error) {
@@ -184,44 +184,6 @@ export function HomePage({ health, onWorkflowStarted }: HomePageProps) {
                   {validationError}
                 </p>
               )}
-            </div>
-
-            {/* Crawl Bounds */}
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label
-                  htmlFor="max-depth-input"
-                  className="block text-xs font-medium text-slate-700"
-                >
-                  Max BFS Crawl Depth (0–4)
-                </label>
-                <input
-                  id="max-depth-input"
-                  type="number"
-                  min={0}
-                  max={4}
-                  value={maxDepth}
-                  onChange={(e) => setMaxDepth(Number(e.target.value))}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 tabular-nums focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="max-pages-input"
-                  className="block text-xs font-medium text-slate-700"
-                >
-                  Max Pages Visited (1–100)
-                </label>
-                <input
-                  id="max-pages-input"
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={maxPages}
-                  onChange={(e) => setMaxPages(Number(e.target.value))}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 tabular-nums focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15 focus:outline-none"
-                />
-              </div>
             </div>
 
             {serverError && (
@@ -390,7 +352,7 @@ export function HomePage({ health, onWorkflowStarted }: HomePageProps) {
 
       {/* Manual PDF Input Fallback Section (URL + File Upload) */}
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-2xs">
-        <div className="max-w-3xl">
+        <div>
           <h2 className="text-base font-semibold text-slate-900">
             Manual PDF Input (Fallback for Protected Websites)
           </h2>
@@ -439,10 +401,6 @@ export function HomePage({ health, onWorkflowStarted }: HomePageProps) {
             >
               {isProcessingManualUrl ? "Processing PDF URL..." : "Process PDF URL"}
             </button>
-            <p className="text-[11px] text-slate-500">
-              Downloads and validates a single public PDF URL via{" "}
-              <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono">POST /manual/pdf-url</code>.
-            </p>
           </form>
 
           {/* Option 2: Upload Local PDF */}
@@ -473,11 +431,6 @@ export function HomePage({ health, onWorkflowStarted }: HomePageProps) {
             >
               {isUploadingPdf ? "Uploading & Processing..." : "Upload & Process PDF"}
             </button>
-            <p className="text-[11px] text-slate-500">
-              Validates the <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono">%PDF-</code>{" "}
-              signature, deduplicates by SHA-256 in SQLite, extracts text, and summarizes via{" "}
-              <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono">POST /manual/upload</code>.
-            </p>
           </form>
         </div>
       </section>

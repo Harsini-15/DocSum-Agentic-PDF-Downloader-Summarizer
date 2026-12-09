@@ -31,6 +31,10 @@ RESOURCES_PDF_DIR = MIRROR_ROOT / "sites" / "default" / "files" / "resources"
 
 MAIN_CCAC_PATH = "/content/oil-and-gas-methane-partnership-technical-guidance-documents"
 MAIN_CCAC_HTML_FILE = CONTENT_DIR / "oil-and-gas-methane-partnership-technical-guidance-documents.html"
+PART1_CCAC_PATH = "/content/oil-and-gas-methane-partnership-technical-guidance-documents-part1"
+PART1_CCAC_HTML_FILE = CONTENT_DIR / "oil-and-gas-methane-partnership-technical-guidance-documents-part1.html"
+PART2_CCAC_PATH = "/content/oil-and-gas-methane-partnership-technical-guidance-documents-part2"
+PART2_CCAC_HTML_FILE = CONTENT_DIR / "oil-and-gas-methane-partnership-technical-guidance-documents-part2.html"
 
 
 @dataclass(frozen=True)
@@ -251,13 +255,12 @@ def build_ccac_html_pages() -> list[CCACGuidanceItem]:
 """
         (RESOURCES_HTML_DIR / f"{item.slug}.html").write_text(resource_html, encoding="utf-8")
 
-    # Note: Keep only the 10 /resources/<href_slug> sublinks on this main page so depth-1 BFS
-    # stays strictly focused on the 10 CCAC guidance documents without extraneous nav crawl traps.
-    main_html = f"""<!doctype html>
+    def _render_ccac_list_page(subtitle: str, items: list[str]) -> str:
+        return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Oil and Gas Methane Partnership Technical Guidance Documents | Climate &amp; Clean Air Coalition</title>
+  <title>Oil and Gas Methane Partnership Technical Guidance Documents{html.escape(subtitle)} | Climate &amp; Clean Air Coalition</title>
   <style>
     body {{ font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 0; background: #f5f7f8; color: #1f2933; line-height: 1.65; }}
     header {{ background: #00557f; color: #ffffff; padding: 24px 32px; border-bottom: 4px solid #00a896; }}
@@ -275,7 +278,7 @@ def build_ccac_html_pages() -> list[CCACGuidanceItem]:
 <body>
   <header>
     <div class="org">Climate &amp; Clean Air Coalition (CCAC)</div>
-    <h1>Oil and Gas Methane Partnership Technical Guidance Documents</h1>
+    <h1>Oil and Gas Methane Partnership Technical Guidance Documents{html.escape(subtitle)}</h1>
   </header>
   <main>
     <p>
@@ -313,13 +316,16 @@ def build_ccac_html_pages() -> list[CCACGuidanceItem]:
 
     <h2>Technical Guidance Documents</h2>
     <ul class="tgd-list">
-{chr(10).join(list_items_html)}
+{chr(10).join(items)}
     </ul>
   </main>
 </body>
 </html>
 """
-    MAIN_CCAC_HTML_FILE.write_text(main_html, encoding="utf-8")
+
+    MAIN_CCAC_HTML_FILE.write_text(_render_ccac_list_page("", list_items_html), encoding="utf-8")
+    PART1_CCAC_HTML_FILE.write_text(_render_ccac_list_page(" (Part 1: Documents 1-6)", list_items_html[:6]), encoding="utf-8")
+    PART2_CCAC_HTML_FILE.write_text(_render_ccac_list_page(" (Part 2: Documents 6-9 & Appendix A)", list_items_html[5:]), encoding="utf-8")
     return available_items
 
 

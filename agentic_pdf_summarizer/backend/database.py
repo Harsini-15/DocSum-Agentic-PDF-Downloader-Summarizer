@@ -536,7 +536,7 @@ class PDFDatabase:
         """List recent workflow runs."""
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM workflow_runs ORDER BY started_at DESC LIMIT ?",
+                "SELECT * FROM workflow_runs ORDER BY started_at DESC, rowid DESC LIMIT ?",
                 (limit,),
             ).fetchall()
             results = []

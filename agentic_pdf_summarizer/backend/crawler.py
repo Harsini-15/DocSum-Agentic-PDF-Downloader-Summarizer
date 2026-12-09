@@ -486,12 +486,53 @@ class BFSCrawler:
                 message=f"Failed probing candidate link {candidate_url}: {exc}",
             )
 
+    @staticmethod
+    def _score_internal_link(url: str) -> int:
+        """Score internal links so dynamic BFS prioritizes technical/resource/PDF-rich pages."""
+        lower = url.lower()
+        score = 0
+        positive = (
+            "guidance",
+            "resource",
+            "technical",
+            "document",
+            "publication",
+            "report",
+            "ogmp",
+            "methane",
+            "manual",
+            "download",
+            "pdf",
+            "sites/default/files",
+        )
+        negative = (
+            "login",
+            "signup",
+            "register",
+            "search",
+            "/tag/",
+            "/author/",
+            "privacy",
+            "cookie",
+            "terms",
+            "contact",
+            "about",
+        )
+        for token in positive:
+            if token in lower:
+                score += 3
+        for token in negative:
+            if token in lower:
+                score -= 4
+        return score
+
     def crawl(
         self,
         website_url: str,
         *,
         max_depth: int | None = None,
         max_pages: int | None = None,
+        dynamic_bfs: bool = True,
     ) -> CrawlResult:
         """Perform Breadth-First Search (BFS) crawling starting at website_url and discover PDF links.
 
@@ -666,9 +707,25 @@ class BFSCrawler:
                     if discovered and discovered.pdf_url not in discovered_pdf_map:
                         discovered_pdf_map[discovered.pdf_url] = discovered
 
+                # Dynamic BFS: adapt page/depth budgets when a hub has many high-priority links or 0 PDFs found yet
+                pages_to_enqueue = list(internal_pages)
+                if dynamic_bfs:
+                    pages_to_enqueue.sort(key=self._score_internal_link, reverse=True)
+                    if depth == 0:
+                        high_priority = [u for u in pages_to_enqueue if self._score_internal_link(u) > 0]
+                        if len(high_priority) >= effective_max_pages:
+                            effective_max_pages = min(50, max(effective_max_pages, len(high_priority) + 2))
+                    if (
+                        depth == effective_max_depth
+                        and len(discovered_pdf_map) == 0
+                        and effective_max_depth < 3
+                        and pages_to_enqueue
+                    ):
+                        effective_max_depth += 1
+
                 # BFS Step 6: Enqueue unseen same-domain pages at depth + 1 if within max_depth
                 if depth < effective_max_depth:
-                    for next_page in internal_pages:
+                    for next_page in pages_to_enqueue:
                         if next_page not in queued_or_visited:
                             queued_or_visited.add(next_page)
                             queue.append((next_page, depth + 1))

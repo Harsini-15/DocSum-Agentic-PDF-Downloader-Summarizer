@@ -497,3 +497,161 @@ def test_ccac_local_routes_no_index_long_pdf_and_evaluation_metrics(
     cleared = db.reset_registry()
     assert cleared["pdf_documents"] == 1
     assert db.get_document_stats()["total"] == 0
+
+
+def test_download_summary_endpoint_and_semantic_comparison(temp_settings):
+    """Verify GET /documents/{id}/summary download and all-MiniLM-L6-v2 semantic comparison."""
+    from fastapi.testclient import TestClient
+    from backend.comparison import compute_semantic_similarity_scores
+    from backend.database import PDFDatabase
+    from backend.main import app, get_settings
+
+    db = PDFDatabase(temp_settings.database_path)
+    db.upsert_discovered_pdf("https://example.org/tgd1.pdf", "tgd1.pdf", "https://example.org/")
+    db.update_download_result("https://example.org/tgd1.pdf", download_status="Success")
+    db.update_processing_result(
+        "https://example.org/tgd1.pdf",
+        processing_status="Completed",
+        extracted_text="Pneumatic controllers emit methane during continuous bleed operation.",
+        summary=(
+            "Title: TGD1 Pneumatic Controllers\n"
+            "Overview: Natural gas-driven pneumatic controllers vent methane during operation; "
+            "converting to instrument air or zero-bleed devices eliminates emissions.\n"
+            "Key Points:\n- Replace continuous-bleed devices.\n"
+            "Conclusion / Takeaways: Zero-bleed retrofits achieve high methane abatement."
+        ),
+        page_count=12,
+    )
+    docs = db.list_documents()
+    doc_id = docs[0]["id"]
+
+    app.dependency_overrides[get_settings] = lambda: temp_settings
+    try:
+        tc = TestClient(app)
+        resp = tc.get(f"/documents/{doc_id}/summary")
+        assert resp.status_code == 200
+        assert "attachment;" in resp.headers.get("content-disposition", "")
+        assert "tgd1_summary.txt" in resp.headers.get("content-disposition", "")
+        assert "Overview:" in resp.text
+
+        not_found = tc.get("/documents/999999/summary")
+        assert not_found.status_code == 404
+    finally:
+        app.dependency_overrides.clear()
+
+    sem = compute_semantic_similarity_scores(
+        [
+            {
+                "document_name": "tgd1.pdf",
+                "generated_summary": "Pneumatic controllers vent methane and can be replaced with zero-bleed air systems.",
+                "reference_summary": "Replacing continuous-bleed natural gas pneumatic controllers with instrument air eliminates methane venting.",
+            }
+        ]
+    )
+    assert sem["evaluated_count"] == 1
+    assert sem["average_semantic_similarity"] is not None
+    assert sem["average_semantic_similarity"] > 50.0
+
+
+def test_dynamic_bfs_priority_and_adaptive_depth(temp_settings):
+    """Verify dynamic BFS prioritizes technical/resource links and expands depth by 1 when 0 PDFs at depth 0."""
+    from backend.crawler import BFSCrawler
+
+    visited_order: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        visited_order.append(url)
+        if url == "https://example.org/":
+            html = (
+                '<html><body>'
+                '<a href="/about">About</a>'
+                '<a href="/resources/technical-guidance">Technical Guidance</a>'
+                '</body></html>'
+            )
+            return httpx.Response(200, text=html, headers={"Content-Type": "text/html"})
+        if url == "https://example.org/resources/technical-guidance":
+            html = '<html><body><a href="/files/guide.pdf">Guide PDF</a></body></html>'
+            return httpx.Response(200, text=html, headers={"Content-Type": "text/html"})
+        if url == "https://example.org/about":
+            return httpx.Response(200, text="<html><body>About us</body></html>", headers={"Content-Type": "text/html"})
+        if url == "https://example.org/files/guide.pdf":
+            return httpx.Response(200, content=b"%PDF-1.4\n%test\n%%EOF", headers={"Content-Type": "application/pdf"})
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    with httpx.Client(transport=transport) as client:
+        crawler = BFSCrawler(settings=temp_settings, client=client)
+        # With max_depth=0 and dynamic_bfs=True, 0 PDFs on root triggers adaptive +1 hop & visits technical-guidance before about
+        result = crawler.crawl("https://example.org/", max_depth=0, max_pages=5, dynamic_bfs=True)
+
+    assert len(result.discovered_pdfs) == 1
+    assert result.discovered_pdfs[0].pdf_url == "https://example.org/files/guide.pdf"
+    # Priority link must be visited before low-priority /about
+    idx_tech = visited_order.index("https://example.org/resources/technical-guidance")
+    idx_about = visited_order.index("https://example.org/about")
+    assert idx_tech < idx_about
+
+
+def test_workflow_specific_evaluation_scopes_to_current_run(temp_settings):
+    """Verify Evaluation dynamically evaluates only the PDFs found in the current workflow run."""
+    from fastapi.testclient import TestClient
+    from backend.database import PDFDatabase
+    from backend.main import app, get_settings
+
+    db = PDFDatabase(temp_settings.database_path)
+
+    # Seed 2 PDFs from Run 1 and 1 PDF from Run 2 in SQLite
+    for idx, name in enumerate(["doc1.pdf", "doc2.pdf", "doc3.pdf"], start=1):
+        url = f"https://example.org/{name}"
+        db.upsert_discovered_pdf(url, name, "https://example.org/")
+        db.update_download_result(url, download_status="Success", sha256_checksum=f"sha{idx}")
+        db.update_processing_result(
+            url,
+            processing_status="Completed",
+            extracted_text=(
+                f"Natural gas facilities use technical guidance for {name} to quantify and mitigate methane emissions across operations."
+            ),
+            summary=f"Document title: {name}\n\nOverview:\nMethane guidance summary for {name}.",
+            page_count=5,
+        )
+
+    run1_id = db.create_workflow_run("https://example.org/site-a", mode="process")
+    db.complete_workflow_run(
+        run1_id,
+        status="Completed",
+        overview={"new_pdfs_downloaded": 2, "previous_pdfs_reused": 0},
+        documents=[
+            {"pdf_url": "https://example.org/doc1.pdf", "document_name": "doc1.pdf"},
+            {"pdf_url": "https://example.org/doc2.pdf", "document_name": "doc2.pdf"},
+        ],
+        crawled_pages=["https://example.org/site-a"],
+    )
+
+    run2_id = db.create_workflow_run("https://example.org/site-b", mode="process")
+    db.complete_workflow_run(
+        run2_id,
+        status="Completed",
+        overview={"new_pdfs_downloaded": 1, "previous_pdfs_reused": 0},
+        documents=[
+            {"pdf_url": "https://example.org/doc3.pdf", "document_name": "doc3.pdf"},
+        ],
+        crawled_pages=["https://example.org/site-b"],
+    )
+
+    app.dependency_overrides[get_settings] = lambda: temp_settings
+    try:
+        tc = TestClient(app)
+        # Default GET /evaluation evaluates ONLY Run 2 (site-b -> doc3.pdf)
+        ev_latest = tc.get("/evaluation").json()
+        assert ev_latest["target_url"] == "https://example.org/site-b"
+        assert [d["document_name"] for d in ev_latest["available_documents"]] == ["doc3.pdf"]
+        assert ev_latest["group_a"]["bleu_score"]["evaluated_count"] == 1
+
+        # Passing run_id=run1_id evaluates ONLY Run 1 (site-a -> doc1.pdf, doc2.pdf)
+        ev_run1 = tc.get(f"/evaluation?run_id={run1_id}").json()
+        assert ev_run1["target_url"] == "https://example.org/site-a"
+        assert [d["document_name"] for d in ev_run1["available_documents"]] == ["doc1.pdf", "doc2.pdf"]
+        assert ev_run1["group_a"]["bleu_score"]["evaluated_count"] == 2
+    finally:
+        app.dependency_overrides.clear()

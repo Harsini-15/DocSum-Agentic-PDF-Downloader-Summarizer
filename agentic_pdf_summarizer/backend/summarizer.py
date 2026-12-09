@@ -83,9 +83,20 @@ def _split_text_into_chunks(
     if not chunks:
         return [cleaned]
     if len(chunks) > max_chunks:
-        # Evenly sample across start, middle, and conclusion/mitigation sections
-        indices = sorted({int(round(i * (len(chunks) - 1) / (max_chunks - 1))) for i in range(max_chunks)})
-        chunks = [chunks[idx] for idx in indices]
+        # Prioritize opening body chunks (after boilerplate), top technical-signal chunks, and conclusion
+        must_keep = {0, 1, len(chunks) - 1}
+        remaining_slots = max(0, max_chunks - len(must_keep))
+        scored_middle = sorted(
+            (
+                (len(TECHNICAL_SIGNAL_PATTERN.findall(chunks[idx])), -idx, idx)
+                for idx in range(2, len(chunks) - 1)
+            ),
+            reverse=True,
+        )
+        selected = set(must_keep)
+        for _, _, idx in scored_middle[:remaining_slots]:
+            selected.add(idx)
+        chunks = [chunks[idx] for idx in sorted(selected)]
     return chunks
 
 
@@ -468,8 +479,8 @@ class BARTSummarizer:
                 if not combined_notes:
                     bart_text = ""
                 else:
-                    reduce_min = min(65, max(20, len(combined_notes.split()) // 4))
-                    bart_text = _generate_local(combined_notes, max_new=220, min_new=reduce_min, beams=2)
+                    reduce_min = min(90, max(35, len(combined_notes.split()) // 2))
+                    bart_text = _generate_local(combined_notes, max_new=240, min_new=reduce_min, beams=2)
                     if not bart_text:
                         bart_text = combined_notes
             if not bart_text:

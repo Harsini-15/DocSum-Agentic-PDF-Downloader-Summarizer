@@ -14,6 +14,10 @@ class CrawlRequest(BaseModel):
     website_url: str = Field(..., description="Target website URL to crawl via BFS.")
     max_depth: int = Field(default=1, ge=0, le=4, description="Maximum BFS link depth.")
     max_pages: int = Field(default=15, ge=1, le=100, description="Maximum HTML pages to visit.")
+    dynamic_bfs: bool = Field(
+        default=True,
+        description="Enable dynamic priority-guided BFS depth and page budget adaptation.",
+    )
 
     @field_validator("website_url")
     @classmethod
@@ -61,6 +65,10 @@ class ProcessRequest(BaseModel):
     website_url: str = Field(..., description="Target website URL to crawl, download, and summarize.")
     max_depth: int = Field(default=1, ge=0, le=4)
     max_pages: int = Field(default=15, ge=1, le=100)
+    dynamic_bfs: bool = Field(
+        default=True,
+        description="Enable dynamic priority-guided BFS depth and page budget adaptation.",
+    )
     hf_token: str | None = Field(
         default=None,
         description="Optional Hugging Face API token override for this request (not persisted to disk).",
@@ -174,6 +182,7 @@ class EvaluationRunRequest(BaseModel):
 
 
 class AutoEvaluationRequest(BaseModel):
+    run_id: str | None = None
     selected_document_names: list[str] | None = None
     reference_overrides: dict[str, str] = Field(default_factory=dict)
 

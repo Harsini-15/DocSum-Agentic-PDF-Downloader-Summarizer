@@ -254,6 +254,15 @@ export function SummaryModal({ doc, onClose }: SummaryModalProps) {
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-6 py-3.5">
           <div className="flex items-center gap-2">
+            {doc.id != null && doc.summary && (
+              <a
+                href={`/documents/${doc.id}/summary`}
+                download
+                className="inline-flex items-center rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 shadow-2xs transition hover:bg-indigo-100"
+              >
+                Download Summary
+              </a>
+            )}
             {doc.id != null &&
               (doc.download_status === "Success" ||
                 doc.download_status === "Previously downloaded") && (
